@@ -242,6 +242,12 @@ departure. The official viewer does not filter them, which is why its panel show
 rows like "5 min · C7 · Madrid-Atocha Cercanías" while you are standing in
 Atocha.
 
+To hide a route you do not care about, **disable** its entity in Settings →
+Devices & services. Its trains then leave the station sensor, so they no longer
+count for its state, its `departures` attribute or the dashboard card. The
+`hidden_routes` attribute lists the routes left out. Enable the entity again to
+bring them back.
+
 ### Data freshness
 
 Every sensor carries these attributes:

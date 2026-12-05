@@ -11,7 +11,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -92,10 +92,24 @@ def _restore_known_routes(
     The label is recovered from the stored entity name so that a route without
     a train due still shows a meaningful name after a restart.
     """
+    return {
+        group_key: registry_entry.original_name
+        for group_key, registry_entry in _route_registry_entries(hass, entry)
+    }
+
+
+def _route_registry_entries(
+    hass: HomeAssistant, entry: RenfeConfigEntry
+) -> list[tuple[str, er.RegistryEntry]]:
+    """Return the registry entries of the route sensors with their group key.
+
+    Only the minutes sensor of each route is returned; the companion ``_time``
+    sensor and the station level sensors are skipped.
+    """
     station_code = entry.runtime_data.station_code
     prefix = f"{station_code}_"
     reserved = {f"{prefix}{suffix}" for suffix in RESERVED_SUFFIXES}
-    known: dict[str, str | None] = {}
+    routes: list[tuple[str, er.RegistryEntry]] = []
     registry = er.async_get(hass)
     for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
         unique_id = registry_entry.unique_id
@@ -106,8 +120,14 @@ def _restore_known_routes(
             or unique_id.endswith("_time")
         ):
             continue
-        known[unique_id.removeprefix(prefix)] = registry_entry.original_name
-    return known
+        routes.append((unique_id.removeprefix(prefix), registry_entry))
+    return routes
+
+
+@callback
+def _disabled_by_changed(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+    """Return whether a registry update enabled or disabled an entity."""
+    return event_data["action"] == "update" and "disabled_by" in event_data["changes"]
 
 
 class RenfeEntity(CoordinatorEntity[RenfeCoordinator], SensorEntity):
@@ -211,12 +231,63 @@ class RenfeNextDepartureSensor(RenfeEntity):
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.station_code}_next_departure"
 
+    async def async_added_to_hass(self) -> None:
+        """Follow route entities being disabled or enabled."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED,
+                self._async_registry_updated,
+                event_filter=_disabled_by_changed,
+            )
+        )
+
+    @callback
+    def _async_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Refresh the state when a route of this station changes."""
+        registry_entry = er.async_get(self.hass).async_get(event.data["entity_id"])
+        if (
+            registry_entry is not None
+            and registry_entry.config_entry_id == self.coordinator.config_entry.entry_id
+        ):
+            self.async_write_ha_state()
+
+    def _disabled_routes(self) -> dict[str, str]:
+        """Return the routes whose entity the user disabled, with their label.
+
+        Disabling a route entity is how a user says the route does not matter,
+        so its trains are kept out of the station sensor and the card built on
+        it.
+        """
+        if self.hass is None:
+            return {}
+        return {
+            group_key: registry_entry.name or registry_entry.original_name or group_key
+            for group_key, registry_entry in _route_registry_entries(
+                self.hass, self.coordinator.config_entry
+            )
+            if registry_entry.disabled_by is not None
+        }
+
+    def _visible_departures(self) -> list[Departure]:
+        """Return the departures of the routes that are not disabled."""
+        if (data := self.coordinator.data) is None:
+            return []
+        disabled = self._disabled_routes()
+        return [
+            departure
+            for departure in data.board.departures
+            if departure.group_key not in disabled
+        ]
+
     @property
     def native_value(self) -> int | None:
         """Return the minutes until the next departure."""
-        if not (data := self.coordinator.data) or not data.board.departures:
+        if not (departures := self._visible_departures()):
             return None
-        minutes = data.board.departures[0].minutes_from(data.board.updated)
+        minutes = departures[0].minutes_from(self._reference)
         return None if minutes is None else int(round(minutes))
 
     @property
@@ -227,16 +298,19 @@ class RenfeNextDepartureSensor(RenfeEntity):
             return {}
         station = self.coordinator.station
         board = data.board
+        departures = self._visible_departures()
         return {
             **self._freshness_attributes(),
             "lines": list(station.lines) if station else list(board.lines),
-            "departure_count": len(board.departures),
+            "departure_count": len(departures),
             # Trains ending their run here are arrivals, not departures, so they
             # get no row and no entity. The count keeps them discoverable.
             "terminating_count": len(board.terminating),
+            # Routes left out because their entity is disabled.
+            "hidden_routes": sorted(self._disabled_routes().values()),
             "departures": [
                 self._describe(departure)
-                for departure in board.departures[:STATION_ATTRIBUTE_LIMIT]
+                for departure in departures[:STATION_ATTRIBUTE_LIMIT]
             ],
         }
 

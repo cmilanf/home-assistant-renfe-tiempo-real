@@ -426,3 +426,45 @@ async def test_scan_interval_option_is_applied(
     await setup_integration(hass, config_entry, {CONF_SCAN_INTERVAL: 300})
 
     assert hass.states.get(NEXT_DEPARTURE).attributes["poll_interval_seconds"] == 300
+
+
+async def test_disabled_route_is_left_out_of_the_station_sensor(
+    hass: HomeAssistant,
+    mock_renfe: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Disabling a route entity hides its trains from the station and the card."""
+    await setup_integration(hass, config_entry)
+    state = hass.states.get(NEXT_DEPARTURE)
+    assert state.attributes["departures"][0]["line"] == "C7"
+    assert state.attributes["hidden_routes"] == []
+
+    registry = er.async_get(hass)
+    registry.async_update_entity(ROUTE_C7, disabled_by=er.RegistryEntryDisabler.USER)
+    # No reload happens on disable, so the station sensor updates by itself.
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NEXT_DEPARTURE)
+    assert state is not None
+    departures = state.attributes["departures"]
+    assert departures
+    assert all(item["line"] != "C7" for item in departures)
+    assert state.attributes["departure_count"] == 4
+    assert state.attributes["hidden_routes"] == ["C7 → Alcalá de Henares"]
+    assert state.state == str(departures[0]["minutes"])
+    assert hass.states.get(ROUTE_C7) is None
+
+    # Enabling it again brings the trains back at once, and Home Assistant
+    # reloads the entry 30 s later to recreate the route entity.
+    registry.async_update_entity(ROUTE_C7, disabled_by=None)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NEXT_DEPARTURE)
+    assert state.attributes["departures"][0]["line"] == "C7"
+    assert state.attributes["hidden_routes"] == []
+    assert state.state == "1"
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+    await hass.async_block_till_done()
+    assert hass.states.get(ROUTE_C7) is not None
+    assert hass.states.get(NEXT_DEPARTURE).attributes["hidden_routes"] == []

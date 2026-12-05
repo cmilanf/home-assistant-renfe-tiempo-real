@@ -247,6 +247,12 @@ hora es la de llegada, sin salida posterior. El visor oficial no los filtra, as�
 que su panel muestra filas como «5 min · C7 · Madrid-Atocha Cercanías» estando en
 Atocha.
 
+Para ocultar un trayecto que no te interesa, **desactiva** su entidad en Ajustes →
+Dispositivos y servicios. Sus trenes salen entonces del sensor de estación, así
+que dejan de contar para su estado, su atributo `departures` y la tarjeta del
+panel. El atributo `hidden_routes` lista los trayectos ocultos. Vuelve a activar
+la entidad para recuperarlos.
+
 ### Frescura de los datos
 
 Todos los sensores llevan estos atributos:
