@@ -15,7 +15,7 @@ import custom_components.renfe_tiempo_real as renfe
 from custom_components.renfe_tiempo_real.card import async_register_frontend
 from custom_components.renfe_tiempo_real.const import CARD_FILENAME, FRONTEND_URL_BASE
 
-CARD_URL = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}?v=0.2.0"
+CARD_URL = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}?v=0.2.1"
 
 
 def _storage_resources(hass: HomeAssistant, items: list[dict]) -> MagicMock:

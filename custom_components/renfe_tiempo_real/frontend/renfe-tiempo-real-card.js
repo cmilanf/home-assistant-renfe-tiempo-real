@@ -18,7 +18,7 @@
  *   expand_alerts: false            # optional, show the alert text unfolded
  */
 
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.2.1";
 
 const DEFAULT_DEPARTURES_PER_STATION = 5;
 const MAX_DEPARTURES_PER_STATION = 12;
